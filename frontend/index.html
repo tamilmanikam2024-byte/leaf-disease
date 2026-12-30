@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Leaf Doctor | Plant Health</title>
+
+    <link rel="stylesheet" href="style.css">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preload" as="style"
+        href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Noto+Sans+Tamil:wght@400;500;600;700&display=swap"
+        onload="this.onload=null;this.rel='stylesheet'">
+    <noscript>
+        <link rel="stylesheet"
+            href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Noto+Sans+Tamil:wght@400;500;600;700&display=swap">
+    </noscript>
+
+    <!-- Google Identity Services -->
+    <script src="https://accounts.google.com/gsi/client" async defer
+        onload="window.googleIdentityLoaded && window.googleIdentityLoaded()"
+        onerror="window.googleIdentityLoadFailed && window.googleIdentityLoadFailed()"></script>
+</head>
+
+<body>
+
+    <!-- STEP 1: GOOGLE SIGN IN -->
+
+    <section id="loginScreen" class="login-screen">
+
+        <div class="login-card">
+
+            <div class="login-top-row">
+                <span class="login-step-badge" data-i18n="loginStepBadge">STEP 1 · VERIFIED ACCESS</span>
+                <select id="loginLanguageSelect" class="language-select" aria-label="Choose language"
+                    data-i18n-aria="languageLabel">
+                    <option value="en">English</option>
+                    <option value="ta">தமிழ்</option>
+                </select>
+            </div>
+
+            <div class="login-logo">LD</div>
+
+            <h1 data-i18n="loginTitle">Welcome to Leaf Doctor</h1>
+
+            <p data-i18n="loginSubtitle">
+                Your AI-powered plant health assistant.
+                Sign in with Google to analyze leaves and receive Gmail reports.
+            </p>
+
+            <div id="googleSignInButton"></div>
+
+            <p id="loginMessage" role="status" aria-live="polite" data-i18n="loginPrompt">
+                Please sign in with your Google account.
+            </p>
+
+            <div class="login-note" data-i18n="loginNote">
+                SECURE GOOGLE SIGN-IN · LEAF DOCTOR
+            </div>
+
+        </div>
+
+    </section>
+
+
+    <!-- MAIN WEBSITE -->
+
+    <main class="main-content" id="home" hidden>
+
+        <!-- SIDEBAR -->
+
+        <aside class="sidebar">
+
+            <button type="button" class="sidebar-toggle" id="sidebarToggle" aria-label="Toggle sidebar" aria-expanded="true">‹</button>
+            <a href="#home" class="brand">
+                <span class="logo" aria-hidden="true">LD</span>
+                <span>LEAF DOCTOR</span>
+            </a>
+
+            <p class="menu-label" data-i18n="mainMenu">
+                MAIN MENU
+            </p>
+
+            <nav class="side-menu">
+
+                <button type="button" class="nav-level nav-active" data-page="home">
+                    <span class="nav-icon" aria-hidden="true">⌂</span>
+                    <span data-i18n="navOverview">Overview</span>
+                </button>
+
+                <div class="nav-group">
+                    <button type="button" class="nav-level nav-toggle" aria-expanded="false">
+                        <span class="nav-icon" aria-hidden="true">♧</span>
+                        <span data-i18n="navServices">Plant Health</span>
+                        <span class="nav-chevron">›</span>
+                    </button>
+                    <div class="nav-submenu">
+                        <button type="button" data-action="camera" data-i18n="cameraScan">Camera Scan</button>
+                        <button type="button" data-action="upload" data-i18n="uploadOption">Upload Image</button>
+                        <button type="button" data-page="features" data-i18n="navServices">Services</button>
+                    </div>
+                </div>
+
+                <div class="nav-group">
+                    <button type="button" class="nav-level nav-toggle" aria-expanded="false">
+                        <span class="nav-icon" aria-hidden="true">▥</span>
+                        <span data-i18n="navReports">My Reports</span>
+                        <span class="nav-chevron">›</span>
+                    </button>
+                    <div class="nav-submenu">
+                        <button type="button" data-page="capturedResult" data-i18n="viewFullReport">View Report</button>
+                        <button type="button" data-action="download" data-i18n="downloadPdf">Download PDF</button>
+                    </div>
+                </div>
+
+                <div class="nav-group">
+                    <button type="button" class="nav-level nav-toggle" aria-expanded="false">
+                        <span class="nav-icon" aria-hidden="true">ⓘ</span>
+                        <span data-i18n="navInformation">Information</span>
+                        <span class="nav-chevron">›</span>
+                    </button>
+                    <div class="nav-submenu">
+                        <button type="button" data-page="about" data-i18n="navAbout">About</button>
+                        <button type="button" data-action="language" data-i18n="navSettings">Settings</button>
+                    </div>
+                </div>
+
+            </nav>
+
+            <div class="sidebar-bottom">
+
+                <div class="sidebar-account" id="sidebarAccount" hidden>
+                    <span class="account-label" data-i18n="signedInAs">VERIFIED EMAIL</span>
+                    <span class="account-email" id="signedInEmail"></span>
+                </div>
+
+                <button
+                    class="logout-button"
+                    onclick="signOutGoogle()"
+                    type="button">
+                    <span aria-hidden="true">↪</span>
+                    <span data-i18n="logout">Sign out</span>
+                </button>
+
+                <p class="sidebar-version" data-i18n="sidebarVersion">
+                    LEAF DOCTOR · VERSION 1.0
+                </p>
+
+            </div>
+
+        </aside>
+
+
+        <!-- MAIN CONTENT AREA -->
+
+        <div class="main-content-inner" id="dashboardContent">
+
+            <!-- HEADER -->
+
+            <header class="top-header">
+                <a href="#home" class="top-brand" aria-label="Leaf Doctor home">
+                    <span class="top-logo" aria-hidden="true">♧</span>
+                    <span><strong>Leaf Doctor</strong><small>Plant Health Monitor</small></span>
+                </a>
+                <select id="languageSelect" class="language-select" aria-label="Choose language"
+                    data-i18n-aria="languageLabel">
+                    <option value="en">EN</option>
+                    <option value="ta">தமிழ்</option>
+                </select>
+            </header>
+
+
+            <!-- HERO -->
+
+            <section class="hero">
+
+                <div class="hero-content">
+                    <h1 class="main-title">
+                        <span data-i18n="heroTitleFirst">PLANT HEALTH</span>
+                    </h1>
+                    <div class="hero-buttons">
+                        <button class="primary-btn"
+                            onclick="openScanner()"
+                            data-i18n="scanNow">
+                            SCAN NOW
+                        </button>
+                    </div>
+                </div>
+
+                <div class="hero-visual">
+                    <div class="light-ring ring-one"></div>
+                    <div class="light-ring ring-two"></div>
+                    <div class="plant-stage">
+                        <img src="https://images.unsplash.com/photo-1463320898484-cdee8141c787?auto=format&fit=crop&w=760&q=75"
+                             width="760" height="760" loading="lazy" decoding="async" fetchpriority="low"
+                             alt="Healthy tropical houseplant">
+                    </div>
+                    <span class="floating-leaf leaf-one"></span>
+                    <span class="floating-leaf leaf-two"></span>
+                    <span class="floating-leaf leaf-three"></span>
+                </div>
+
+            </section>
+
+
+            <!-- CAMERA SCANNER -->
+
+            <section class="scanner-section" id="scanner" hidden>
+
+                <div class="scanner-heading">
+
+                    <span data-i18n="scannerEyebrow">
+                        LEAF ANALYSIS
+                    </span>
+
+                    <h2 data-i18n="scannerTitle">
+                        Scan Your Leaf
+                    </h2>
+
+                    <p data-i18n="scannerDescription">
+                        Capture a clear leaf image to run leaf detection, disease analysis, and send your Gmail report.
+                    </p>
+
+                </div>
+
+                <div class="scan-options" id="scanOptions">
+                    <button type="button" class="scan-option-card" onclick="ensureCameraOpen(); document.getElementById('cameraPreview').scrollIntoView({behavior:'smooth', block:'center'})">
+                        <span class="scan-option-icon" aria-hidden="true">◎</span>
+                        <strong data-i18n="cameraScan">Camera Scan</strong>
+                        <small data-i18n="cameraScanDescription">Open the live camera and capture a clear leaf.</small>
+                    </button>
+                    <button type="button" class="scan-option-card" onclick="triggerImageUpload()">
+                        <span class="scan-option-icon" aria-hidden="true">⇧</span>
+                        <strong data-i18n="uploadOption">Upload Image</strong>
+                        <small data-i18n="uploadOptionDescription">Choose a leaf photo from your device.</small>
+                    </button>
+                </div>
+
+
+                <!-- WORKFLOW PROGRESS STEPPER -->
+
+                <ol class="workflow-stepper" aria-label="Assessment workflow">
+                    <li class="workflow-step is-done" id="stepLogin">
+                        <span class="step-num">1</span>
+                        <span class="step-label" data-i18n="stepLogin">Login</span>
+                    </li>
+                    <li class="workflow-step" id="stepCapture">
+                        <span class="step-num">2</span>
+                        <span class="step-label" data-i18n="stepCapture">Camera</span>
+                    </li>
+                    <li class="workflow-step" id="stepCompress">
+                        <span class="step-num">3</span>
+                        <span class="step-label" data-i18n="stepCompress">Compress</span>
+                    </li>
+                    <li class="workflow-step" id="stepLeafCheck">
+                        <span class="step-num">4</span>
+                        <span class="step-label" data-i18n="stepLeafCheck">Leaf Check</span>
+                    </li>
+                    <li class="workflow-step" id="stepDisease">
+                        <span class="step-num">5</span>
+                        <span class="step-label" data-i18n="stepDisease">Disease AI</span>
+                    </li>
+                    <li class="workflow-step" id="stepReport">
+                        <span class="step-num">6</span>
+                        <span class="step-label" data-i18n="stepReport">Email & Tips</span>
+                    </li>
+                </ol>
+
+
+                <!-- VERIFIED EMAIL NOTICE -->
+
+                <div class="scanner-email-badge">
+                    <span class="mail-dot" aria-hidden="true">✉</span>
+                    <span data-i18n="reportDestinationLabel">Report will be sent to:</span>
+                    <strong id="scannerEmailValue"></strong>
+                </div>
+
+
+                <!-- LIVE MONITORING STATUS -->
+
+                <div class="monitor-status-bar" id="monitorStatusBar" role="status" aria-live="polite">
+                    <span class="monitor-dot" id="monitorDot" aria-hidden="true"></span>
+                    <span id="monitorStatusText" data-i18n="monitorIdle">Monitoring stopped</span>
+                </div>
+
+
+                <!-- CAMERA WITH REAL-TIME LEAF BOUNDING BOX OVERLAY -->
+
+                <div class="camera-container">
+
+                    <video
+                        id="cameraPreview"
+                        autoplay
+                        playsinline>
+                    </video>
+
+                    <canvas
+                        id="detectionOverlay"
+                        class="detection-overlay"
+                        aria-hidden="true">
+                    </canvas>
+
+                </div>
+
+
+                <canvas id="captureCanvas" hidden></canvas>
+
+
+                <!-- CAMERA & MONITORING CONTROLS -->
+
+                <div class="scanner-buttons">
+
+                    <button
+                        type="button"
+                        id="startMonitorButton"
+                        onclick="startMonitoring()"
+                        data-i18n="startMonitoring">
+
+                        Start Monitoring
+
+                    </button>
+
+                    <button
+                        type="button"
+                        id="stopMonitorButton"
+                        class="btn-stop-monitor"
+                        onclick="stopMonitoring()"
+                        data-i18n="stopMonitoring"
+                        disabled>
+
+                        Stop Monitoring
+
+                    </button>
+
+                    <button
+                        type="button"
+                        id="captureButton"
+                        class="btn-secondary-scanner"
+                        onclick="captureLeaf()"
+                        data-i18n="captureLeaf">
+
+                        Capture Leaf
+
+                    </button>
+
+                    <button
+                        type="button"
+                        id="uploadButton"
+                        class="btn-upload-scanner"
+                        onclick="triggerImageUpload()"
+                        data-i18n="uploadLeaf">
+
+                        Upload Image
+
+                    </button>
+
+                    <input
+                        type="file"
+                        id="leafFileInput"
+                        accept="image/jpeg,image/png,image/webp"
+                        hidden>
+
+                    <button
+                        type="button"
+                        class="btn-secondary-scanner"
+                        onclick="closeScanner()"
+                        data-i18n="closeCamera">
+
+                        Close Camera
+
+                    </button>
+
+                </div>
+
+
+                <!-- LOADING INDICATOR -->
+
+                <div id="analysisLoader" class="analysis-loader" role="status" aria-live="polite" hidden>
+                    <span class="spinner" aria-hidden="true"></span>
+                    <span id="loaderText" data-i18n="analyzingImage">Analyzing image...</span>
+                </div>
+
+
+                <p id="cameraMessage" aria-live="polite"></p>
+
+
+                <!-- CAPTURED RESULT -->
+
+                <div id="capturedResult" class="result-card" data-report-section hidden>
+
+                    <div class="result-header">
+                        <h3 data-i18n="assessmentReport">
+                            Leaf Detector Result
+                        </h3>
+                        <span id="statusBadge" class="status-badge" hidden></span>
+                    </div>
+
+                    <div id="reportMetrics" class="report-metrics" hidden></div>
+
+                    <div class="result-layout">
+
+                        <div class="result-image-wrap">
+                            <h4 class="scanned-image-heading" data-i18n="scannedLeafHeading">Your Scanned Leaf</h4>
+                            <img
+                                id="leafImage"
+                                alt="Captured leaf"
+                                data-i18n-alt="capturedLeafAlt">
+                            <p id="imageInfo" class="image-meta" hidden></p>
+                        </div>
+
+                        <div class="result-details">
+
+                            <!-- Structured Result Summary (Leaf & Non-Leaf) -->
+                            <pre id="detectorResultText" class="detector-result-box"></pre>
+
+                            <!-- Gmail Alert Status (Shown ONLY for diseased leaves) -->
+                            <p id="emailStatus" class="email-status-box" aria-live="polite" hidden></p>
+
+                            <!-- Short Disease Description -->
+                            <div id="descriptionBox" class="description-box" hidden>
+                                <h4 data-i18n="descriptionTitle">Description</h4>
+                                <p id="descriptionText"></p>
+                            </div>
+
+                            <!-- Treatment Recommendation -->
+                            <div id="careTipsBox" class="care-tips-box" hidden>
+                                <h4 data-i18n="careTipsTitle">Treatment Recommendation</h4>
+                                <ol id="careTipsList"></ol>
+                                <p class="disclaimer-note" data-i18n="aiDisclaimer">
+                                    AI-assisted screening only. Confirm with an agricultural specialist before chemical treatment.
+                                </p>
+                            </div>
+
+                            <div id="reportEncouragement" class="report-encouragement">
+                                <strong data-i18n="encouragementTitle">Keep Your Plant Healthy!</strong>
+                                <p data-i18n="encouragementText">
+                                    Your plant needs proper care and regular monitoring. Follow the recommended care steps to support healthy plant growth.
+                                </p>
+                            </div>
+
+                            <div class="result-actions">
+                                <button
+                                    type="button"
+                                    class="secondary-btn"
+                                    onclick="viewFullReport()"
+                                    data-i18n="viewFullReport">
+                                    View Full Report
+                                </button>
+                                <button
+                                    type="button"
+                                    class="primary-btn"
+                                    onclick="downloadPdfReport()"
+                                    data-i18n="downloadPdf">
+                                    Download PDF Report
+                                </button>
+                                <button
+                                    type="button"
+                                    class="secondary-btn"
+                                    onclick="sendGmailReport()"
+                                    data-i18n="sendGmail">
+                                    Send Report via Gmail
+                                </button>
+                                <button
+                                    type="button"
+                                    class="primary-btn"
+                                    onclick="scanAnotherLeaf()"
+                                    data-i18n="scanAnother">
+                                    Scan Another Leaf
+                                </button>
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                </div>
+
+            </section>
+
+
+            <!-- FEATURES -->
+
+            <section class="features" id="features">
+
+                <div class="section-heading">
+
+                    <span data-i18n="servicesEyebrow">
+                        OUR SERVICES
+                    </span>
+
+                    <h2 data-i18n="servicesTitle">
+                        Practical plant health tools
+                    </h2>
+
+                </div>
+
+
+                <div class="feature-grid">
+
+                    <div class="feature-card">
+
+                        <div class="feature-icon">01</div>
+
+                        <h3 data-i18n="serviceCaptureTitle">
+                            Leaf vs non-leaf check
+                        </h3>
+
+                        <p data-i18n="serviceCaptureDescription">
+                            Compresses camera photos below 100 KB and rejects non-leaf images automatically.
+                        </p>
+
+                    </div>
+
+
+                    <div class="feature-card">
+
+                        <div class="feature-icon">02</div>
+
+                        <h3 data-i18n="serviceScreenTitle">
+                            Disease screening
+                        </h3>
+
+                        <p data-i18n="serviceScreenDescription">
+                            Classifies 38 plant leaf conditions using our MobileNetV2 deep learning model.
+                        </p>
+
+                    </div>
+
+
+                    <div class="feature-card">
+
+                        <div class="feature-icon">03</div>
+
+                        <h3 data-i18n="serviceEmailTitle">
+                            Gmail alert reports
+                        </h3>
+
+                        <p data-i18n="serviceEmailDescription">
+                            Sends the plant, disease, confidence, and care tips directly to your verified Gmail address.
+                        </p>
+
+                    </div>
+
+
+                    <div class="feature-card">
+
+                        <div class="feature-icon">04</div>
+
+                        <h3 data-i18n="serviceCareTitle">
+                            Tamil & English care tips
+                        </h3>
+
+                        <p data-i18n="serviceCareDescription">
+                            View clear farmer action steps in both Tamil and English after every scan.
+                        </p>
+
+                    </div>
+
+                </div>
+
+
+                <!-- FUTURE ENHANCEMENT BANNER -->
+
+                <div class="future-banner">
+                    <span class="future-tag" data-i18n="futureTag">FUTURE ENHANCEMENT</span>
+                    <h3 data-i18n="futureTitle">Live Monitoring System</h3>
+                    <p data-i18n="futureDescription">
+                        Continuous crop health monitoring with temperature, humidity, and soil moisture sensors plus immediate alerts.
+                    </p>
+                </div>
+
+            </section>
+
+
+            <!-- ABOUT -->
+
+            <section class="about" id="about">
+
+                <div>
+
+                    <span data-i18n="aboutEyebrow">
+                        ABOUT THE SERVICE
+                    </span>
+
+                    <h2 data-i18n="aboutTitle">
+                        Built to support informed care.
+                    </h2>
+
+                    <p data-i18n="aboutDescription">
+                        Leaf Doctor provides an image-based screening to help
+                        growers assess plant leaves. Results are informational
+                        and should be confirmed with an agricultural specialist.
+                    </p>
+
+                </div>
+
+                <div class="about-icon" aria-hidden="true">
+                    LD
+                </div>
+
+            </section>
+
+
+            <!-- FOOTER -->
+
+            <footer>
+
+                <p>LEAF DOCTOR</p>
+
+                <p data-i18n="footerDescription">
+                    Plant health screening and email reports
+                </p>
+
+                <p data-i18n="footerCopyright">
+                    © 2026 Leaf Doctor
+                </p>
+
+            </footer>
+
+        </div>
+
+    </main>
+
+    <!-- PREMIUM SCAN SELECTION MODAL -->
+    <div class="scan-modal" id="scanModal" role="dialog" aria-modal="true" aria-labelledby="scanModalTitle" hidden>
+        <div class="scan-modal-backdrop" onclick="closeScanModal()"></div>
+        <div class="scan-modal-card">
+            <button type="button" class="modal-close" onclick="closeScanModal()" aria-label="Close">×</button>
+            <span class="modal-eyebrow" data-i18n="scannerEyebrow">LIVE LEAF MONITORING</span>
+            <h2 id="scanModalTitle" data-i18n="chooseScanMethod">Choose a scan method</h2>
+            <p data-i18n="chooseScanDescription">Use your camera or select an existing leaf photograph.</p>
+            <div class="modal-options">
+                <button type="button" onclick="startCameraScan()">
+                    <span class="modal-option-icon">◉</span>
+                    <strong data-i18n="cameraScan">CAMERA SCAN</strong>
+                    <small data-i18n="cameraScanDescription">Open the live camera and capture a clear leaf.</small>
+                </button>
+                <button type="button" onclick="startUploadScan()">
+                    <span class="modal-option-icon">⇧</span>
+                    <strong data-i18n="uploadOption">UPLOAD IMAGE</strong>
+                    <small data-i18n="uploadOptionDescription">Choose a leaf photo from your device.</small>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- APPLICATION JAVASCRIPT -->
+
+    <script src="script.js"></script>
+
+</body>
+</html>

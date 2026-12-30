@@ -1,0 +1,10 @@
+
+Flask
+flask-cors
+Pillow
+torch
+torchvision
+python-dotenv
+google-auth
+requests
+reportlab

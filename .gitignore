@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+ai_model/leaf_check/dataset/
+ai_model/leaf_check/leaf_detection_data/
+.env
+.env.*
+!.env.example

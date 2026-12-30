@@ -1,0 +1,41 @@
+PROJECT NAME:
+LEAF DOCTOR
+
+PROJECT TITLE:
+Leaf Doctor for Small Farmers
+Using Live Monitoring System
+& Immediate Alert
+
+PROJECT PURPOSE:
+To detect plant leaf diseases
+using Artificial Intelligence
+and monitor plant conditions
+using IoT technology.
+
+MAIN FEATURES:
+1. Farmer Login
+2. Leaf Image Upload
+3. AI Disease Detection
+4. Live Monitoring
+5. Temperature Monitoring
+6. Humidity Monitoring
+7. Soil Moisture Monitoring
+8. Immediate Alert
+9. Disease History
+10. Reports
+
+TECHNOLOGIES:
+HTML
+CSS
+JavaScript
+Python
+Flask
+TensorFlow
+Firebase
+ESP32
+
+DISEASE EMAIL REPORTS:
+The Flask backend emails each successful leaf prediction to the address
+entered in the scanner. Configure SMTP_EMAIL and SMTP_APP_PASSWORD in
+backend/.env using a Gmail App Password. Start the backend from the backend
+folder after configuration. Never expose these credentials in frontend code.
