@@ -228,11 +228,18 @@ def detect_leaf_regions(
     proposals = _dedupe_boxes(raw_proposals)[:18]
 
     crops = [pil_image.crop((x1, y1, x2, y2)) for (x1, y1, x2, y2, _) in proposals]
-    batch = torch.stack([preprocess(crop) for crop in crops], dim=0)
 
+    # Run inference in tiny micro-batches to keep peak RAM low on constrained hosts (e.g. Render 512 MB)
+    # while preserving identical MobileNetV2 predictions.
+    prob_chunks = []
+    chunk_size = 2
     with torch.inference_mode():
-        outputs = detector(batch)
-        probs = torch.softmax(outputs, dim=1)
+        for start in range(0, len(crops), chunk_size):
+            batch = torch.stack([preprocess(crop) for crop in crops[start:start + chunk_size]], dim=0)
+            outputs = detector(batch)
+            prob_chunks.append(torch.softmax(outputs, dim=1))
+            del batch, outputs
+    probs = torch.cat(prob_chunks, dim=0)
 
     verified = []
     max_leaf_conf = 0.0

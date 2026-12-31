@@ -64,6 +64,10 @@ app.config["SECRET_KEY"] = os.getenv(
     "FLASK_SECRET_KEY",
     "leaf-doctor-local-development-only",
 )
+if os.getenv("RENDER"):
+    # Keep CPU thread pools compact on Render's low-memory containers
+    torch.set_num_threads(1)
+
 if os.getenv("RENDER") and not os.getenv("FLASK_SECRET_KEY"):
     app.logger.warning(
         "FLASK_SECRET_KEY is not set on Render. Set it in Render Environment Variables for persistent secure sessions."
@@ -442,7 +446,7 @@ def send_disease_email(
     with smtplib.SMTP_SSL(
         SMTP_HOST,
         SMTP_PORT,
-        timeout=30,
+        timeout=int(os.getenv("SMTP_TIMEOUT_SECONDS", "15")),
         context=ssl.create_default_context(),
     ) as server:
         server.login(sender, password)

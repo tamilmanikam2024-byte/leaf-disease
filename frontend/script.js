@@ -188,7 +188,8 @@ const translations = {
         emailFailed: "Email sending failed.",
         emailFailedConfig: "Email sending failed: configure SMTP_EMAIL and SMTP_APP_PASSWORD in backend/.env.",
         emailFailedAuth: "Email sending failed: verify SMTP_EMAIL and 16-character App Password in backend/.env.",
-        backendFailed: "Server could not be reached. Check that Flask is running on port 5000.",
+        backendFailed: "Server could not be reached. If hosted on Render, wait a moment and try again; if running locally, start Flask on port 5000.",
+        serverStarting: "Server is waking up or temporarily busy (HTTP {status}). Please wait 30 seconds and try again.",
         imageCaptureFailed: "Image processing failed: {detail}",
         cameraClosed: "Camera closed.",
         loginRequired: "Please sign in with Google before scanning.",
@@ -344,7 +345,8 @@ const translations = {
         emailFailed: "மின்னஞ்சல் அனுப்புதல் தோல்வியடைந்தது.",
         emailFailedConfig: "மின்னஞ்சல் அனுப்புதல் தோல்வியடைந்தது: backend/.env-ல் SMTP_EMAIL மற்றும் SMTP_APP_PASSWORD அமைக்கவும்.",
         emailFailedAuth: "மின்னஞ்சல் அனுப்புதல் தோல்வியடைந்தது: backend/.env-ல் SMTP_EMAIL மற்றும் 16 எழுத்து App Password-ஐச் சரிபார்க்கவும்.",
-        backendFailed: "சேவையகத்தைத் தொடர்புகொள்ள முடியவில்லை. Flask port 5000-ல் இயங்குகிறதா எனச் சரிபார்க்கவும்.",
+        backendFailed: "சேவையகத்தைத் தொடர்புகொள்ள முடியவில்லை. Render-ல் இருந்தால் சிறிது நேரம் கழித்து மீண்டும் முயற்சிக்கவும்; local-ல் Flask port 5000-ல் இயங்குகிறதா எனச் சரிபார்க்கவும்.",
+        serverStarting: "சேவையகம் தொடங்குகிறது அல்லது பிசியாக உள்ளது (HTTP {status}). 30 விநாடிகள் கழித்து மீண்டும் முயற்சிக்கவும்.",
         imageCaptureFailed: "படச் செயலாக்கம் தோல்வியடைந்தது: {detail}",
         cameraClosed: "கேமரா மூடப்பட்டது.",
         loginRequired: "ஸ்கேன் செய்வதற்கு முன் Google மூலம் உள்நுழையவும்.",
@@ -1474,6 +1476,8 @@ async function sendFrameToBackend(blob, filename, sizeKB, endpoint, isLive) {
             setStepState("stepLeafCheck", "is-error");
             if (isLive) {
                 setMonitorStatus("monitorError", "is-alert");
+            } else if ([502, 503, 504].includes(response.status)) {
+                setTranslatedText(cameraMessage, "serverStarting", { status: response.status });
             } else {
                 cameraMessage.textContent = (result && result.message)
                     ? result.message
