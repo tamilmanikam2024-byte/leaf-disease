@@ -9,10 +9,11 @@ const GOOGLE_CLIENT_ID =
     "389961395380-60j8dq2j6ci4bscuql6ujcqiqsnkfrpt.apps.googleusercontent.com";
 
 const BACKEND_URL =
-    window.location.protocol.startsWith("http") &&
-    window.location.port === "5000"
-        ? window.location.origin
-        : "http://127.0.0.1:5000";
+    !window.location.protocol.startsWith("http")
+        ? "http://127.0.0.1:5000"
+        : ["5500", "5501"].includes(window.location.port)
+            ? `${window.location.protocol}//${window.location.hostname}:5000`
+            : window.location.origin;
 
 const MONITOR_INTERVAL_MS = 1400;
 const FRAME_DIFF_THRESHOLD = 4.5; // Average grayscale delta (0..255) to skip unchanged frames
@@ -25,6 +26,7 @@ let latestReport = null;
 let latestEmailState = null;
 let latestDetections = [];
 let cameraStream = null;
+let cameraRequestId = 0;
 let capturedLeafBlob = null;
 let capturedImageURL = null;
 let isAnalyzing = false;
@@ -136,7 +138,7 @@ const translations = {
         badgeHealthy: "Healthy",
         badgeDisease: "Diseased",
         badgeUnknown: "Uncertain",
-        badgeRejected: "non_leaf",
+        badgeRejected: "Not a leaf",
 
         descriptionTitle: "Description",
         careTipsTitle: "Treatment Recommendation",
@@ -164,6 +166,7 @@ const translations = {
         cameraStarting: "Starting camera...",
         cameraReady: "Camera ready! Click Start Monitoring, Capture Leaf, or Upload Image.",
         cameraUnsupported: "Camera not supported here. You can still use Upload Image.",
+        cameraSecureContext: "Camera access requires HTTPS or localhost. Open this site securely or use Upload Image.",
         cameraDenied: "Camera permission denied. Allow camera access or use Upload Image.",
         cameraNotFound: "No camera found. You can still use Upload Image.",
         cameraBusy: "Camera is being used by another application. You can use Upload Image.",
@@ -291,7 +294,7 @@ const translations = {
         badgeHealthy: "ஆரோக்கியமானது",
         badgeDisease: "நோய் பாதிப்பு",
         badgeUnknown: "தெளிவில்லை",
-        badgeRejected: "non_leaf",
+        badgeRejected: "இலை அல்ல",
 
         descriptionTitle: "விளக்கம்",
         careTipsTitle: "சிகிச்சைப் பரிந்துரை",
@@ -319,6 +322,7 @@ const translations = {
         cameraStarting: "கேமரா தொடங்குகிறது...",
         cameraReady: "கேமரா தயார்! கண்காணிப்பைத் தொடங்கு, படம் எடு, அல்லது பதிவேற்று.",
         cameraUnsupported: "கேமரா ஆதரிக்கப்படவில்லை. படத்தைப் பதிவேற்று பொத்தானைப் பயன்படுத்தலாம்.",
+        cameraSecureContext: "கேமராவைப் பயன்படுத்த HTTPS அல்லது localhost தேவை. பாதுகாப்பான இணையதளத்தைத் திறக்கவும் அல்லது படத்தைப் பதிவேற்றவும்.",
         cameraDenied: "கேமரா அனுமதி மறுக்கப்பட்டது. படத்தைப் பதிவேற்று பொத்தானைப் பயன்படுத்தலாம்.",
         cameraNotFound: "கேமரா கிடைக்கவில்லை. படத்தைப் பதிவேற்று பொத்தானைப் பயன்படுத்தலாம்.",
         cameraBusy: "மற்றொரு செயலி கேமராவைப் பயன்படுத்துகிறது. படத்தைப் பதிவேற்றலாம்.",
@@ -511,6 +515,9 @@ function initializeGoogleSignIn() {
             cancel_on_tap_outside: true
         });
 
+        const measuredWidth = Math.floor(button.getBoundingClientRect().width);
+        const buttonWidth = measuredWidth > 0 ? Math.min(280, measuredWidth) : 280;
+
         button.innerHTML = "";
         window.google.accounts.id.renderButton(button, {
             type: "standard",
@@ -519,7 +526,7 @@ function initializeGoogleSignIn() {
             shape: "rectangular",
             text: "signin_with",
             logo_alignment: "left",
-            width: 280
+            width: buttonWidth
         });
 
         googleButtonRendered = true;
@@ -692,14 +699,25 @@ function drawDetectionBoxes(detections) {
     const ctx = detectionOverlay.getContext("2d");
     ctx.clearRect(0, 0, width, height);
 
+    // Map normalized video coordinates (0..1) through object-fit: cover rendering
+    // so bounding boxes stay aligned on portrait mobile cameras and desktop webcams.
+    const videoW = cameraPreview.videoWidth || width;
+    const videoH = cameraPreview.videoHeight || height;
+    const scale = Math.max(width / videoW, height / videoH);
+    const renderedW = videoW * scale;
+    const renderedH = videoH * scale;
+    const offsetX = (width - renderedW) / 2;
+    const offsetY = (height - renderedH) / 2;
+
     latestDetections.forEach(det => {
         const box = det.bbox;
         if (!box) return;
 
-        const x = box.x * width;
-        const y = box.y * height;
-        const w = box.w * width;
-        const h = box.h * height;
+        const x = Math.max(0, offsetX + box.x * renderedW);
+        const y = Math.max(0, offsetY + box.y * renderedH);
+        const w = Math.min(width - x, box.w * renderedW);
+        const h = Math.min(height - y, box.h * renderedH);
+        if (w <= 0 || h <= 0) return;
 
         let color = "#1E6B45"; // Healthy green
         let label = currentLanguage === "ta"
@@ -806,6 +824,11 @@ function renderReport() {
         descriptionBox.hidden = true;
         careTipsBox.hidden = true;
         emailStatus.hidden = true;
+        if (reportMetrics) {
+            reportMetrics.hidden = true;
+            reportMetrics.innerHTML = "";
+        }
+        if (reportEncouragement) reportEncouragement.hidden = true;
 
         statusBadge.hidden = false;
         statusBadge.className = `status-badge ${latestReport.type === "rejected" ? "badge-error" : "badge-warn"}`;
@@ -840,13 +863,22 @@ function renderReport() {
             ? `${Number(latestReport.confidence).toFixed(2)}%`
             : `${Number(latestReport.leafConfidence).toFixed(2)}%`;
         reportMetrics.hidden = false;
-        reportMetrics.innerHTML = `
-            <div><span>${translate("reportId")}</span><strong>${latestReport.reportId || "-"}</strong></div>
-            <div><span>${translate("plant") || "Plant"}</span><strong>${plantDisplay || "-"}</strong></div>
-            <div><span>${translate("healthStatus")}</span><strong>${statusText}</strong></div>
-            <div><span>${translate("labelConfidence")}</span><strong>${confidenceText}</strong></div>
-            <div><span>${translate("scanDateTime")}</span><strong>${latestReport.detectedAt || "-"}</strong></div>
-        `;
+        reportMetrics.innerHTML = "";
+        [
+            [translate("reportId"), latestReport.reportId || "-"],
+            [translate("labelPlant"), plantDisplay || "-"],
+            [translate("healthStatus"), statusText],
+            [translate("labelConfidence"), confidenceText],
+            [translate("scanDateTime"), latestReport.detectedAt || "-"]
+        ].forEach(([label, value]) => {
+            const item = document.createElement("div");
+            const span = document.createElement("span");
+            span.textContent = label;
+            const strong = document.createElement("strong");
+            strong.textContent = value;
+            item.append(span, strong);
+            reportMetrics.appendChild(item);
+        });
     }
 
     if (latestReport.sizeKB) {
@@ -933,8 +965,21 @@ function renderReport() {
 ================================== */
 
 async function ensureCameraOpen() {
-    if (cameraStream && cameraPreview.videoWidth) {
+    if (
+        cameraStream &&
+        cameraPreview.videoWidth &&
+        cameraStream.getVideoTracks().some(track => track.readyState === "live")
+    ) {
         return true;
+    }
+
+    if (cameraStream) {
+        stopCameraStream();
+    }
+
+    if (window.isSecureContext === false) {
+        setTranslatedText(cameraMessage, "cameraSecureContext");
+        return false;
     }
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -943,26 +988,93 @@ async function ensureCameraOpen() {
     }
 
     setTranslatedText(cameraMessage, "cameraStarting");
+    const requestId = ++cameraRequestId;
 
     try {
-        if (cameraStream) {
-            cameraStream.getTracks().forEach(track => track.stop());
+        let stream;
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: { ideal: "environment" } },
+                audio: false
+            });
+        } catch (constraintError) {
+            if (constraintError.name === "OverconstrainedError") {
+                stream = await navigator.mediaDevices.getUserMedia({
+                    video: true,
+                    audio: false
+                });
+            } else {
+                throw constraintError;
+            }
         }
 
-        cameraStream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: { ideal: "environment" } },
-            audio: false
-        });
+        if (requestId !== cameraRequestId || !scannerSection || scannerSection.hidden) {
+            stream.getTracks().forEach(track => track.stop());
+            return false;
+        }
 
-        cameraPreview.srcObject = cameraStream;
+        cameraStream = stream;
+        const videoTrack = stream.getVideoTracks()[0];
+        if (videoTrack) {
+            videoTrack.addEventListener("ended", () => {
+                if (cameraStream === stream) {
+                    stopMonitoring();
+                    stopCameraStream();
+                    setTranslatedText(cameraMessage, "cameraClosed");
+                }
+            });
+        }
+
         cameraPreview.muted = true;
+        cameraPreview.autoplay = true;
         cameraPreview.playsInline = true;
+        cameraPreview.setAttribute("muted", "");
+        cameraPreview.setAttribute("playsinline", "");
+        cameraPreview.setAttribute("webkit-playsinline", "");
+        cameraPreview.srcObject = stream;
         await cameraPreview.play();
+
+        // Wait briefly for iOS Safari to populate videoWidth/videoHeight
+        if (!cameraPreview.videoWidth || !cameraPreview.videoHeight) {
+            await new Promise(resolve => {
+                let settled = false;
+                const done = () => {
+                    if (settled) return;
+                    settled = true;
+                    cameraPreview.removeEventListener("loadedmetadata", done);
+                    clearTimeout(timer);
+                    resolve();
+                };
+                const timer = setTimeout(done, 1500);
+                cameraPreview.addEventListener("loadedmetadata", done, { once: true });
+            });
+        }
+
+        if (
+            requestId !== cameraRequestId ||
+            !stream.getVideoTracks().some(track => track.readyState === "live")
+        ) {
+            stream.getTracks().forEach(track => track.stop());
+            if (cameraStream === stream) {
+                cameraStream = null;
+                cameraPreview.srcObject = null;
+            }
+            return false;
+        }
+
+        const cameraContainer = cameraPreview.closest(".camera-container");
+        if (cameraContainer && cameraPreview.videoWidth && cameraPreview.videoHeight) {
+            cameraContainer.style.aspectRatio = `${cameraPreview.videoWidth} / ${cameraPreview.videoHeight}`;
+        }
 
         setTranslatedText(cameraMessage, "cameraReady");
         return true;
     } catch (error) {
         console.error("Camera error:", error);
+        if (requestId !== cameraRequestId) {
+            return false;
+        }
+        stopCameraStream();
         if (error.name === "NotAllowedError") {
             setTranslatedText(cameraMessage, "cameraDenied");
         } else if (error.name === "NotFoundError") {
@@ -1060,7 +1172,7 @@ function stopMonitoring() {
 }
 
 async function runLiveMonitorTick() {
-    if (!isMonitoring || monitorInFlight || isAnalyzing) return;
+    if (!isMonitoring || monitorInFlight || isAnalyzing || document.hidden) return;
     if (!cameraStream || !cameraPreview.videoWidth) return;
 
     const sig = computeFrameSignature(cameraPreview);
@@ -1119,13 +1231,26 @@ function scanAnotherLeaf() {
 ================================== */
 
 async function compressLeafImage(sourceCanvas) {
+    if (!sourceCanvas.width || !sourceCanvas.height) {
+        throw new Error("The image has no usable dimensions.");
+    }
+
     let width = sourceCanvas.width;
     let height = sourceCanvas.height;
+
+    // Cap initial dimensions so 12MP–48MP iPhone/Android photos do not exhaust
+    // mobile Safari canvas memory during compression.
+    const maxDimension = 1280;
+    if (Math.max(width, height) > maxDimension) {
+        const ratio = maxDimension / Math.max(width, height);
+        width = Math.max(1, Math.round(width * ratio));
+        height = Math.max(1, Math.round(height * ratio));
+    }
 
     const maxSize = 100 * 1024;
     const qualities = [0.85, 0.75, 0.65, 0.55, 0.45, 0.35];
 
-    while (width >= 320 && height >= 320) {
+    while (Math.min(width, height) >= 224) {
         const canvas = document.createElement("canvas");
         canvas.width = width;
         canvas.height = height;
@@ -1146,14 +1271,22 @@ async function compressLeafImage(sourceCanvas) {
     }
 
     const fallbackCanvas = document.createElement("canvas");
-    fallbackCanvas.width = 224;
-    fallbackCanvas.height = 224;
-    fallbackCanvas.getContext("2d").drawImage(sourceCanvas, 0, 0, 224, 224);
-    const fallbackBlob = await new Promise(resolve => {
-        fallbackCanvas.toBlob(resolve, "image/jpeg", 0.7);
-    });
-    if (fallbackBlob && fallbackBlob.size <= maxSize) {
-        return fallbackBlob;
+    fallbackCanvas.width = Math.max(1, width);
+    fallbackCanvas.height = Math.max(1, height);
+    fallbackCanvas.getContext("2d").drawImage(
+        sourceCanvas,
+        0,
+        0,
+        fallbackCanvas.width,
+        fallbackCanvas.height
+    );
+    for (const quality of [0.7, 0.5, 0.35]) {
+        const fallbackBlob = await new Promise(resolve => {
+            fallbackCanvas.toBlob(resolve, "image/jpeg", quality);
+        });
+        if (fallbackBlob && fallbackBlob.size <= maxSize) {
+            return fallbackBlob;
+        }
     }
 
     throw new Error("Unable to compress image below 100 KB.");
@@ -1236,12 +1369,14 @@ async function handleImageUpload(event) {
     const file = event.target.files && event.target.files[0];
     if (!file || isAnalyzing) return;
 
-    const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
-    if (!allowedTypes.includes(file.type)) {
+    const allowedTypes = ["image/jpeg", "image/jpg", "image/png", "image/webp", "image/heic", "image/heif"];
+    const hasAllowedMime = allowedTypes.includes(file.type) || file.type === "";
+    if (!hasAllowedMime && !file.type.startsWith("image/")) {
         setTranslatedText(cameraMessage, "unsupportedFileType");
         return;
     }
 
+    let objectUrl = null;
     try {
         stopMonitoring();
         isAnalyzing = true;
@@ -1252,7 +1387,7 @@ async function handleImageUpload(event) {
         setStepState("stepCapture", "is-active");
         setLoading(true, "capturing");
 
-        const objectUrl = URL.createObjectURL(file);
+        objectUrl = URL.createObjectURL(file);
         const img = await new Promise((resolve, reject) => {
             const image = new Image();
             image.onload = () => resolve(image);
@@ -1263,13 +1398,13 @@ async function handleImageUpload(event) {
         captureCanvas.width = img.naturalWidth;
         captureCanvas.height = img.naturalHeight;
         captureCanvas.getContext("2d").drawImage(img, 0, 0);
-        URL.revokeObjectURL(objectUrl);
 
         await processCanvasAndAnalyze(captureCanvas, file.name || "leaf-upload.jpg");
     } catch (error) {
         console.error("Upload error:", error);
         setTranslatedText(cameraMessage, "imageCaptureFailed", { detail: error.message });
     } finally {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
         isAnalyzing = false;
         setLoading(false);
     }
@@ -1456,6 +1591,7 @@ function buildReportFormData() {
         : translate("unableToIdentify");
 
     formData.append("status", status);
+    formData.append("is_healthy", String(Boolean(latestReport.isHealthy)));
     formData.append("plant", currentLanguage === "ta" ? latestReport.plantTa : latestReport.plant);
     formData.append("disease", disease);
     formData.append("confidence", latestReport.isHealthy ? (latestReport.confidence || 0) : (latestReport.confidence || 0));
@@ -1480,7 +1616,16 @@ async function downloadPdfReport() {
             method: "POST",
             body: formData
         });
-        if (!response.ok) throw new Error("PDF report could not be generated.");
+        if (!response.ok) {
+            let errorMessage = "PDF report could not be generated.";
+            try {
+                const errData = await response.json();
+                if (errData && errData.message) errorMessage = errData.message;
+            } catch {
+                // Keep default error message for non-JSON error responses.
+            }
+            throw new Error(errorMessage);
+        }
         const blob = await response.blob();
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
@@ -1511,8 +1656,13 @@ async function sendGmailReport() {
             method: "POST",
             body: formData
         });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.message || "Email sending failed.");
+        let data = null;
+        try {
+            data = await response.json();
+        } catch {
+            data = null;
+        }
+        if (!response.ok) throw new Error((data && data.message) || "Email sending failed.");
         latestEmailState = { key: "emailSent", variant: "is-sent" };
         renderReport();
         setTranslatedText(cameraMessage, "emailSent");
@@ -1546,14 +1696,7 @@ function closeScanner() {
     stopMonitoring();
     clearOverlay();
 
-    if (cameraStream) {
-        cameraStream.getTracks().forEach(track => track.stop());
-        cameraStream = null;
-    }
-
-    if (cameraPreview) {
-        cameraPreview.srcObject = null;
-    }
+    stopCameraStream();
 
     if (capturedImageURL) {
         URL.revokeObjectURL(capturedImageURL);
@@ -1570,6 +1713,19 @@ function closeScanner() {
     }
 
     setTranslatedText(cameraMessage, "cameraClosed");
+}
+
+function stopCameraStream() {
+    cameraRequestId += 1;
+
+    if (cameraStream) {
+        cameraStream.getTracks().forEach(track => track.stop());
+        cameraStream = null;
+    }
+
+    if (cameraPreview) {
+        cameraPreview.srcObject = null;
+    }
 }
 
 /* ==================================
@@ -1592,15 +1748,37 @@ document.addEventListener("keydown", event => {
     if (event.key === "Escape") closeScanModal();
 });
 
+function closeOpenNavMenus() {
+    document.querySelectorAll(".nav-group.open").forEach(group => {
+        group.classList.remove("open");
+        const toggle = group.querySelector(".nav-toggle");
+        if (toggle) toggle.setAttribute("aria-expanded", "false");
+    });
+}
+
 document.querySelectorAll(".nav-toggle").forEach(button => {
-    button.addEventListener("click", () => {
+    button.addEventListener("click", event => {
+        event.stopPropagation();
         const group = button.closest(".nav-group");
-        const isOpen = group.classList.toggle("open");
-        button.setAttribute("aria-expanded", String(isOpen));
+        const willOpen = !group.classList.contains("open");
+        closeOpenNavMenus();
+        if (willOpen) {
+            group.classList.add("open");
+            button.setAttribute("aria-expanded", "true");
+        }
     });
 });
 
+document.addEventListener("click", event => {
+    if (!event.target.closest(".sidebar")) {
+        closeOpenNavMenus();
+    }
+});
+
 function showHomePage() {
+    stopMonitoring();
+    stopCameraStream();
+    if (scannerSection) scannerSection.hidden = true;
     const content = document.querySelector(".main-content-inner");
     if (content) content.classList.remove("page-view");
     document.querySelectorAll(".nav-level").forEach(item => item.classList.remove("nav-active"));
@@ -1610,6 +1788,11 @@ function showHomePage() {
 }
 
 function showContentPage(pageId) {
+    if (pageId !== "capturedResult") {
+        stopMonitoring();
+        stopCameraStream();
+        if (scannerSection) scannerSection.hidden = true;
+    }
     const content = document.querySelector(".main-content-inner");
     if (content) content.classList.add("page-view");
     if (pageId === "capturedResult") {
@@ -1622,6 +1805,7 @@ function showContentPage(pageId) {
 
 document.querySelectorAll("[data-page]").forEach(button => {
     button.addEventListener("click", () => {
+        closeOpenNavMenus();
         if (button.dataset.page === "home") {
             showHomePage();
             return;
@@ -1632,6 +1816,7 @@ document.querySelectorAll("[data-page]").forEach(button => {
 
 document.querySelectorAll("[data-action]").forEach(button => {
     button.addEventListener("click", () => {
+        closeOpenNavMenus();
         const action = button.dataset.action;
         if (action === "camera") startCameraScan();
         if (action === "upload") startUploadScan();
@@ -1674,4 +1859,9 @@ if (heroContent && heroVisual && window.matchMedia("(pointer: fine)").matches &&
 
 document.addEventListener("visibilitychange", () => {
     document.body.classList.toggle("page-hidden", document.hidden);
+});
+
+window.addEventListener("pagehide", () => {
+    stopMonitoring();
+    stopCameraStream();
 });

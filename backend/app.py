@@ -1,5 +1,5 @@
 
-from flask import Flask, request, jsonify, send_from_directory
+from flask import Flask, request, jsonify, send_from_directory, send_file
 from flask_cors import CORS
 from datetime import datetime
 from email.message import EmailMessage
@@ -12,6 +12,7 @@ import json
 import re
 import smtplib
 import ssl
+import threading
 import time
 import uuid
 
@@ -39,12 +40,23 @@ except ImportError:
     from care_tips import get_analysis_details
     from leaf_localizer import detect_leaf_regions
 
+MAX_IMAGE_SIZE = 100 * 1024
+MAX_REQUEST_SIZE = 1024 * 1024
+
 app = Flask(
     __name__,
     static_folder="../frontend",
     static_url_path="",
 )
+app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_SIZE
 CORS(app)
+
+
+@app.after_request
+def add_security_headers(response):
+    # Allow Google Identity Services sign-in popup postMessage callback
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin-allow-popups"
+    return response
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
@@ -52,13 +64,16 @@ app.config["SECRET_KEY"] = os.getenv(
     "FLASK_SECRET_KEY",
     "leaf-doctor-local-development-only",
 )
+if os.getenv("RENDER") and not os.getenv("FLASK_SECRET_KEY"):
+    app.logger.warning(
+        "FLASK_SECRET_KEY is not set on Render. Set it in Render Environment Variables for persistent secure sessions."
+    )
 
 session_serializer = URLSafeSerializer(
     app.config["SECRET_KEY"],
     salt="leaf-doctor-session",
 )
 
-MAX_IMAGE_SIZE = 100 * 1024
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 465
 
@@ -82,6 +97,8 @@ DISEASE_HIGH_CONFIDENCE_THRESHOLD = 0.60
 # Prevent repeated Gmail alerts for the same continuous detection (default: 10 minutes)
 DUPLICATE_ALERT_WINDOW_SECONDS = int(os.getenv("ALERT_COOLDOWN_SECONDS", "600"))
 _recent_alerts = {}
+_alerts_lock = threading.Lock()
+_model_lock = threading.Lock()
 
 CLASS_NAMES = [
     "Apple___Apple_scab",
@@ -144,37 +161,43 @@ def load_leaf_detector():
     if leaf_detector is not None:
         return leaf_detector
 
-    if not LEAF_MODEL_PATH.exists():
-        raise RuntimeError(
-            f"Leaf detector not found: {LEAF_MODEL_PATH}"
+    with _model_lock:
+        if leaf_detector is not None:
+            return leaf_detector
+
+        if not LEAF_MODEL_PATH.exists():
+            raise RuntimeError(
+                f"Leaf detector not found: {LEAF_MODEL_PATH}"
+            )
+
+        if not LEAF_CLASS_PATH.exists():
+            raise RuntimeError(
+                f"Leaf class names not found: {LEAF_CLASS_PATH}"
+            )
+
+        with open(LEAF_CLASS_PATH, "r", encoding="utf-8") as file:
+            loaded_classes = json.load(file)
+
+        if loaded_classes != ["leaf", "non_leaf"]:
+            raise RuntimeError(
+                f"Unexpected leaf detector classes: {loaded_classes}"
+            )
+
+        model = models.mobilenet_v2(weights=None)
+        model.classifier[1] = nn.Linear(
+            model.last_channel, 2
         )
 
-    if not LEAF_CLASS_PATH.exists():
-        raise RuntimeError(
-            f"Leaf class names not found: {LEAF_CLASS_PATH}"
+        state_dict = torch.load(
+            LEAF_MODEL_PATH,
+            map_location="cpu",
+            weights_only=True,
         )
 
-    with open(LEAF_CLASS_PATH, "r", encoding="utf-8") as file:
-        leaf_class_names = json.load(file)
-
-    if leaf_class_names != ["leaf", "non_leaf"]:
-        raise RuntimeError(
-            f"Unexpected leaf detector classes: {leaf_class_names}"
-        )
-
-    leaf_detector = models.mobilenet_v2(weights=None)
-    leaf_detector.classifier[1] = nn.Linear(
-        leaf_detector.last_channel, 2
-    )
-
-    state_dict = torch.load(
-        LEAF_MODEL_PATH,
-        map_location="cpu",
-        weights_only=True,
-    )
-
-    leaf_detector.load_state_dict(state_dict)
-    leaf_detector.eval()
+        model.load_state_dict(state_dict)
+        model.eval()
+        leaf_class_names = loaded_classes
+        leaf_detector = model
 
     return leaf_detector
 
@@ -185,32 +208,37 @@ def load_disease_model():
     if disease_model is not None:
         return disease_model
 
-    if not MODEL_PATH.exists():
-        raise RuntimeError(f"Disease model not found: {MODEL_PATH}")
+    with _model_lock:
+        if disease_model is not None:
+            return disease_model
 
-    disease_model = models.mobilenet_v2(weights=None)
-    disease_model.classifier = nn.Sequential(
-        nn.Dropout(p=0.2),
-        nn.Linear(disease_model.last_channel, len(CLASS_NAMES)),
-    )
+        if not MODEL_PATH.exists():
+            raise RuntimeError(f"Disease model not found: {MODEL_PATH}")
 
-    state_dict = torch.load(
-        MODEL_PATH,
-        map_location="cpu",
-        weights_only=True,
-    )
-
-    if "classifier.1.1.weight" in state_dict:
-        state_dict = dict(state_dict)
-        state_dict["classifier.1.weight"] = state_dict.pop(
-            "classifier.1.1.weight"
-        )
-        state_dict["classifier.1.bias"] = state_dict.pop(
-            "classifier.1.1.bias"
+        model = models.mobilenet_v2(weights=None)
+        model.classifier = nn.Sequential(
+            nn.Dropout(p=0.2),
+            nn.Linear(model.last_channel, len(CLASS_NAMES)),
         )
 
-    disease_model.load_state_dict(state_dict)
-    disease_model.eval()
+        state_dict = torch.load(
+            MODEL_PATH,
+            map_location="cpu",
+            weights_only=True,
+        )
+
+        if "classifier.1.1.weight" in state_dict:
+            state_dict = dict(state_dict)
+            state_dict["classifier.1.weight"] = state_dict.pop(
+                "classifier.1.1.weight"
+            )
+            state_dict["classifier.1.bias"] = state_dict.pop(
+                "classifier.1.1.bias"
+            )
+
+        model.load_state_dict(state_dict)
+        model.eval()
+        disease_model = model
 
     return disease_model
 
@@ -243,14 +271,15 @@ def _prune_expired_alerts():
 
 
 def is_duplicate_alert(recipient, image_data, label, live_mode=False):
-    _prune_expired_alerts()
     if live_mode:
         # In continuous live monitoring, deduplicate by recipient + disease label across frames
         alert_key = (recipient.lower(), "live", label)
     else:
         digest = hashlib.sha256(image_data).hexdigest()
         alert_key = (recipient.lower(), digest, label)
-    return alert_key in _recent_alerts
+    with _alerts_lock:
+        _prune_expired_alerts()
+        return alert_key in _recent_alerts
 
 
 def mark_alert_sent(recipient, image_data, label, live_mode=False):
@@ -259,7 +288,8 @@ def mark_alert_sent(recipient, image_data, label, live_mode=False):
     else:
         digest = hashlib.sha256(image_data).hexdigest()
         alert_key = (recipient.lower(), digest, label)
-    _recent_alerts[alert_key] = time.time()
+    with _alerts_lock:
+        _recent_alerts[alert_key] = time.time()
 
 
 def _encode_jpeg_bytes(pil_image: Image.Image, quality: int = 85) -> bytes:
@@ -424,6 +454,14 @@ def home():
     return send_from_directory(app.static_folder, "index.html")
 
 
+@app.errorhandler(413)
+def request_too_large(_error):
+    return jsonify({
+        "status": "error",
+        "message": "Request body is too large. Images must be under 100 KB."
+    }), 413
+
+
 @app.route("/api/health", methods=["GET"])
 def health():
     return jsonify({
@@ -505,7 +543,10 @@ def _resolve_recipient_and_image():
         }), 400)
 
     uploaded_image = request.files["leaf_image"]
-    if uploaded_image.mimetype not in ["image/jpeg", "image/png", "image/webp"]:
+    mimetype = (uploaded_image.mimetype or "").lower()
+    if mimetype == "image/jpg":
+        mimetype = "image/jpeg"
+    if mimetype not in ["image/jpeg", "image/png", "image/webp"]:
         return None, None, None, (jsonify({
             "status": "error",
             "message": "Unsupported camera image format."
@@ -532,7 +573,7 @@ def _resolve_recipient_and_image():
             "message": "Invalid image. Please capture again."
         }), 400)
 
-    return recipient, image_data, (pil_image, uploaded_image.mimetype), None
+    return recipient, image_data, (pil_image, mimetype), None
 
 
 def _analyze_frame(pil_image, image_data, recipient, live_mode=False):
@@ -767,14 +808,24 @@ def _parse_report_tips(value):
 
 
 def _registered_report_font():
-    for font_path in (
-        r"C:\Windows\Fonts\taile.ttf",
-        r"C:\Windows\Fonts\segoeui.ttf",
-        r"C:\Windows\Fonts\arial.ttf",
-    ):
+    font_candidates = (
+        (r"C:\Windows\Fonts\Nirmala.ttc", 0),
+        (r"C:\Windows\Fonts\latha.ttf", None),
+        ("/usr/share/fonts/truetype/noto/NotoSansTamil-Regular.ttf", None),
+        ("/usr/share/fonts/truetype/lohit-tamil/Lohit-Tamil.ttf", None),
+        (r"C:\Windows\Fonts\segoeui.ttf", None),
+        (r"C:\Windows\Fonts\arial.ttf", None),
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", None),
+    )
+    for font_path, subfont_index in font_candidates:
         if os.path.exists(font_path):
             try:
-                pdfmetrics.registerFont(TTFont("LeafDoctorFont", font_path))
+                if subfont_index is not None:
+                    pdfmetrics.registerFont(
+                        TTFont("LeafDoctorFont", font_path, subfontIndex=subfont_index)
+                    )
+                else:
+                    pdfmetrics.registerFont(TTFont("LeafDoctorFont", font_path))
                 return "LeafDoctorFont"
             except Exception:
                 continue
@@ -787,7 +838,7 @@ def download_report_pdf():
     if error_response is not None:
         return error_response
     form = request.form
-    report_id = form.get("report_id", "").strip() or f"LD-{datetime.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:8].upper()}"
+    report_id = re.sub(r"[^A-Za-z0-9_-]", "", form.get("report_id", "").strip()) or f"LD-{datetime.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:8].upper()}"
     font_name = _registered_report_font()
     styles = getSampleStyleSheet()
     styles.add(ParagraphStyle(
@@ -818,7 +869,12 @@ def download_report_pdf():
         Spacer(1, 5*mm),
     ]
     try:
-        report_image = RLImage(io.BytesIO(image_data), width=150*mm, height=75*mm)
+        report_image = RLImage(
+            io.BytesIO(image_data),
+            width=150*mm,
+            height=75*mm,
+            kind="proportional",
+        )
         report_image.hAlign = "CENTER"
         story.append(Paragraph(
             "Your Scanned Leaf" if language == "en"
@@ -839,7 +895,10 @@ def download_report_pdf():
         ["AI Confidence", f"{form.get('confidence', '0')}%"],
     ]
     table = Table([
-        [Paragraph(str(a), styles["LeafBody"]), Paragraph(str(b), styles["LeafBody"])]
+        [
+            Paragraph(html.escape(str(a)), styles["LeafBody"]),
+            Paragraph(html.escape(str(b)), styles["LeafBody"]),
+        ]
         for a, b in metrics
     ])
     table.setStyle(TableStyle([
@@ -858,12 +917,12 @@ def download_report_pdf():
         "Plant Health Analysis" if language == "en" else "தாவர ஆரோக்கிய பகுப்பாய்வு",
         styles["LeafHeading"],
     ))
-    story.append(Paragraph(
-        form.get("description", "") or
-        ("AI-assisted assessment. Confirm with an agricultural specialist."
-         if language == "en" else "AI உதவியாளர் மதிப்பீடு. வேளாண் நிபுணரிடம் உறுதிப்படுத்தவும்."),
-        styles["LeafBody"],
-    ))
+    description_text = form.get("description", "") or (
+        "AI-assisted assessment. Confirm with an agricultural specialist."
+        if language == "en"
+        else "AI உதவியாளர் மதிப்பீடு. வேளாண் நிபுணரிடம் உறுதிப்படுத்தவும்."
+    )
+    story.append(Paragraph(html.escape(description_text), styles["LeafBody"]))
     story.append(Spacer(1, 4*mm))
     story.append(Paragraph(
         "Recommended Plant Care" if language == "en" else "பரிந்துரைக்கப்பட்ட தாவரப் பராமரிப்பு",
@@ -871,7 +930,7 @@ def download_report_pdf():
     ))
     tips = _parse_report_tips(form.get("care_tips", ""))
     for tip in tips:
-        story.append(Paragraph(f"- {tip}", styles["LeafBody"]))
+        story.append(Paragraph(f"- {html.escape(str(tip))}", styles["LeafBody"]))
     story.append(Spacer(1, 5*mm))
     encouragement = (
         "Keep Your Plant Healthy!<br/>Your plant needs proper care and regular monitoring."
@@ -882,7 +941,6 @@ def download_report_pdf():
     doc.build(story)
     buffer.seek(0)
 
-    from flask import send_file
     return send_file(
         buffer,
         mimetype="application/pdf",
@@ -897,17 +955,26 @@ def send_report_gmail():
     if error_response is not None:
         return error_response
     form = request.form
-    status = form.get("status", "Diseased")
+    status = form.get("status", "Diseased").strip()
+    is_healthy_param = form.get("is_healthy", "").strip().lower()
+    if is_healthy_param in {"true", "false"}:
+        is_healthy = is_healthy_param == "true"
+    else:
+        is_healthy = status.lower() in {"healthy", "ஆரோக்கியமானது"}
     care_tips = _parse_report_tips(form.get("care_tips", ""))
+    try:
+        confidence_value = max(0.0, min(100.0, float(form.get("confidence", "0") or 0)))
+    except ValueError:
+        return jsonify({"status": "error", "message": "Invalid confidence value."}), 400
     try:
         send_disease_email(
             recipient,
             form.get("plant", "Unknown"),
             form.get("disease", "Unable to identify"),
-            float(form.get("confidence", "0") or 0),
+            confidence_value,
             description=form.get("description", ""),
             care_tips=care_tips,
-            is_healthy=status.lower() == "healthy",
+            is_healthy=is_healthy,
             detected_at=form.get("detected_at"),
             image_data=image_data,
             image_mimetype=image_info[1],
@@ -939,7 +1006,7 @@ def monitor_frame():
 
 if __name__ == "__main__":
     app.run(
-        host="127.0.0.1",
-        port=5000,
-        debug=True
+        host=os.getenv("HOST", "127.0.0.1"),
+        port=int(os.getenv("PORT", "5000")),
+        debug=os.getenv("FLASK_DEBUG", "1") == "1",
     )
